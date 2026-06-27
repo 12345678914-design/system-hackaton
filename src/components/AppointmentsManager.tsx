@@ -35,6 +35,15 @@ export default function AppointmentsManager({
 }: AppointmentsManagerProps) {
   const isAdmin = session.role === "admin";
   const isDoctor = session.role === "doctor";
+  const [isCompletingId, setIsCompletingId] = useState<string | null>(null);
+  const [diagnosticApptId, setDiagnosticApptId] = useState<string | null>(null);
+const [diagForm, setDiagForm] = useState({
+  diagnosis: "", treatment: "", notes: "",
+  vitals_bp: "", vitals_hr: "", vitals_temp: "", vitals_weight: ""
+});
+const [isDiagSubmitting, setIsDiagSubmitting] = useState(false);
+const [diagError, setDiagError] = useState("");
+const [diagSuccess, setDiagSuccess] = useState("");
 
   // Search & Filter state
   const [searchTerm, setSearchTerm] = useState("");
@@ -77,6 +86,31 @@ export default function AppointmentsManager({
       setFormPatientName(foundPatient.name);
     }
   };
+  const handleComplete = async (appt: Appointment) => {
+  // Primero actualiza el status a completed
+  setIsCompletingId(appt.id);
+  try {
+    const res = await fetch("/api/appointments/update", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: appt.id, status: "completed" })
+    });
+    if (!res.ok) {
+      const data = await res.json();
+      throw new Error(data.error || "Error al completar la cita.");
+    }
+    onRefreshData();
+    // Luego abre el formulario de diagnóstico
+    setDiagForm({ diagnosis: "", treatment: "", notes: "", vitals_bp: "", vitals_hr: "", vitals_temp: "", vitals_weight: "" });
+    setDiagError("");
+    setDiagSuccess("");
+    setDiagnosticApptId(appt.id);
+  } catch (err: any) {
+    alert(err.message);
+  } finally {
+    setIsCompletingId(null);
+  }
+};
 
   // Populate form for editing
   const handleOpenEdit = (appt: Appointment) => {
@@ -181,6 +215,7 @@ export default function AppointmentsManager({
       setIsSubmitting(false);
     }
   };
+  
 
   // Delete appointment
   const handleDelete = async (id: string) => {
@@ -232,6 +267,39 @@ export default function AppointmentsManager({
 
     return matchesSearch && matchesStatus && matchesPriority && matchesDate && matchesDoctor;
   });
+  const handleDiagSubmit = async (e: React.FormEvent) => {
+  e.preventDefault();
+  const appt = appointments.find(a => a.id === diagnosticApptId);
+  if (!appt) return;
+
+  setIsDiagSubmitting(true);
+  setDiagError("");
+  try {
+    const res = await fetch("/api/clinical-records/add", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        patientDni: appt.patientDni,
+        doctorDni: appt.doctorDni,
+        diagnosis: diagForm.diagnosis,
+        treatment: diagForm.treatment,
+        notes: diagForm.notes,
+        bp: diagForm.vitals_bp,
+        hr: diagForm.vitals_hr,
+        temp: diagForm.vitals_temp,
+        weight: diagForm.vitals_weight,
+      })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "No se pudo registrar el diagnóstico.");
+    setDiagSuccess("¡Registro clínico guardado correctamente!");
+    setTimeout(() => setDiagnosticApptId(null), 1200);
+  } catch (err: any) {
+    setDiagError(err.message);
+  } finally {
+    setIsDiagSubmitting(false);
+  }
+};
 
   return (
     <div id="appointments-manager-root" className="bg-white rounded-xl border border-[#d9dadd] shadow-sm p-4 sm:p-6 space-y-6">
@@ -410,6 +478,18 @@ export default function AppointmentsManager({
                     </td>
                     <td className="px-4 py-3.5 text-right">
                       <div className="flex items-center justify-end space-x-1">
+                      <button
+  onClick={() => handleComplete(appt)}   // <-- pasa el objeto completo
+  disabled={isCompletingId === appt.id || appt.status === "completed"}
+  className="p-1.5 hover:bg-green-50 text-green-600 rounded-lg transition-colors cursor-pointer disabled:opacity-40"
+  title="Completar y Registrar Diagnóstico"
+>
+  {isCompletingId === appt.id ? (
+    <Loader2 className="h-4 w-4 animate-spin" />
+  ) : (
+    <CheckCircle2 className="h-4 w-4" />
+  )}
+</button>
                         <button
                           onClick={() => handleOpenEdit(appt)}
                           className="p-1.5 hover:bg-blue-50 text-[#005fb8] rounded-lg transition-colors cursor-pointer"
@@ -528,6 +608,7 @@ export default function AppointmentsManager({
       </div>
 
       {/* MODAL FORM FOR CREATE/EDIT */}
+      
       {showModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           {/* Backdrop */}
@@ -762,7 +843,132 @@ export default function AppointmentsManager({
           </div>
         </div>
       )}
+      {/* MODAL DE DIAGNÓSTICO CLÍNICO */}
+{diagnosticApptId && (() => {
+  const appt = appointments.find(a => a.id === diagnosticApptId);
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs" onClick={() => setDiagnosticApptId(null)} />
+      <div className="relative bg-white w-full max-w-lg rounded-xl border border-[#d9dadd] shadow-2xl overflow-hidden z-10 max-h-[90vh] flex flex-col">
 
+        {/* Header */}
+        <div className="p-5 border-b border-[#d9dadd] flex justify-between items-center bg-green-50">
+          <div>
+            <h3 className="text-sm font-extrabold text-gray-900 flex items-center gap-2">
+              <Stethoscope className="h-4 w-4 text-green-600" />
+              Registro de Diagnóstico Clínico
+            </h3>
+            <p className="text-[11px] text-gray-500 mt-0.5">
+              Paciente: <span className="font-bold text-gray-700">{appt?.patientName}</span> — {appt?.date}
+            </p>
+          </div>
+          <button onClick={() => setDiagnosticApptId(null)} className="p-1 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-lg cursor-pointer">
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Form */}
+        <form onSubmit={handleDiagSubmit} className="p-5 space-y-4 overflow-y-auto flex-1">
+
+          {diagError && (
+            <div className="p-3 bg-red-50 text-red-700 text-xs rounded-lg border border-red-200 flex items-start gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+              <span>{diagError}</span>
+            </div>
+          )}
+          {diagSuccess && (
+            <div className="p-3 bg-green-50 text-green-800 text-xs rounded-lg border border-green-200 flex items-start gap-2">
+              <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5 text-green-600" />
+              <span>{diagSuccess}</span>
+            </div>
+          )}
+
+          {/* Signos vitales */}
+          <div className="p-3 bg-slate-50 border border-[#d9dadd] rounded-lg space-y-2">
+            <span className="text-[10px] font-bold text-gray-500 uppercase tracking-wide">Signos Vitales (Opcional)</span>
+            <div className="grid grid-cols-2 gap-2">
+              {[
+                { key: "vitals_bp", label: "Presión Arterial", placeholder: "Ej. 120/80 mmHg" },
+                { key: "vitals_hr", label: "Frec. Cardíaca", placeholder: "Ej. 72 bpm" },
+                { key: "vitals_temp", label: "Temperatura", placeholder: "Ej. 36.5 °C" },
+                { key: "vitals_weight", label: "Peso", placeholder: "Ej. 70 kg" },
+              ].map(({ key, label, placeholder }) => (
+                <div key={key}>
+                  <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-1">{label}</label>
+                  <input
+                    type="text"
+                    placeholder={placeholder}
+                    value={diagForm[key as keyof typeof diagForm]}
+                    onChange={e => setDiagForm(f => ({ ...f, [key]: e.target.value }))}
+                    className="w-full px-2.5 py-2 bg-white border border-[#d9dadd] rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-green-500"
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Diagnóstico */}
+          <div>
+            <label className="block text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-1">Diagnóstico</label>
+            <textarea
+              rows={2}
+              placeholder="Ej. Faringitis aguda, Hipertensión arterial..."
+              value={diagForm.diagnosis}
+              onChange={e => setDiagForm(f => ({ ...f, diagnosis: e.target.value }))}
+              className="w-full px-2.5 py-2 bg-white border border-[#d9dadd] rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-green-500"
+            />
+          </div>
+
+          {/* Tratamiento */}
+          <div>
+            <label className="block text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-1">Tratamiento</label>
+            <textarea
+              rows={2}
+              placeholder="Ej. Amoxicilina 500mg cada 8h por 7 días..."
+              value={diagForm.treatment}
+              onChange={e => setDiagForm(f => ({ ...f, treatment: e.target.value }))}
+              className="w-full px-2.5 py-2 bg-white border border-[#d9dadd] rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-green-500"
+            />
+          </div>
+
+          {/* Notas */}
+          <div>
+            <label className="block text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-1">Notas Adicionales <span className="text-gray-400 normal-case font-normal">(Opcional)</span></label>
+            <textarea
+              rows={2}
+              placeholder="Observaciones, indicaciones de seguimiento..."
+              value={diagForm.notes}
+              onChange={e => setDiagForm(f => ({ ...f, notes: e.target.value }))}
+              className="w-full px-2.5 py-2 bg-white border border-[#d9dadd] rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-green-500"
+            />
+          </div>
+
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => setDiagnosticApptId(null)}
+              className="flex-1 py-2.5 px-4 border border-[#d9dadd] text-gray-600 rounded-lg text-xs font-bold transition-all hover:bg-gray-50 cursor-pointer"
+            >
+              Omitir por ahora
+            </button>
+            <button
+              type="submit"
+              disabled={isDiagSubmitting}
+              className="flex-1 py-2.5 px-4 bg-green-600 hover:bg-green-700 text-white rounded-lg text-xs font-bold shadow-sm transition-all flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+            >
+              {isDiagSubmitting ? (
+                <><Loader2 className="h-4 w-4 animate-spin" /><span>Guardando...</span></>
+              ) : (
+                <><CheckCircle2 className="h-4 w-4" /><span>Guardar Registro Clínico</span></>
+              )}
+            </button>
+          </div>
+
+        </form>
+      </div>
+    </div>
+  );
+})()}
     </div>
   );
 }
